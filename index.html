@@ -201,7 +201,7 @@
                                 <span class="metric-val highlight" id="temp-total-pay">0 đ</span>
                             </div>
                             <div class="metric-item" style="border-left: 1px solid var(--border-color); padding-left: 20px;">
-                                <span class="metric-label">CHÊNH LỆCH (BÁN - NET):</span>
+                                <span class="metric-label">CHÊNH LỆCH:</span>
                                 <span class="metric-val gain" id="temp-total-diff">0 đ</span>
                             </div>
                         </div>
@@ -285,7 +285,7 @@
                                 <div id="stats-discount-total" style="font-size:20px;font-weight:800;color:#92400e;margin-top:5px;">0 đ</div>
                             </div>
                             <div style="background:#faf5ff;border:1px solid #e9d5ff;border-radius:10px;padding:12px;">
-                                <div style="font-size:12px;color:#7e22ce;font-weight:700;">CHÊNH LỆCH BÁN - NET</div>
+                                <div style="font-size:12px;color:#7e22ce;font-weight:700;">CHÊNH LỆCH</div>
                                 <div id="stats-profit-total" style="font-size:20px;font-weight:800;color:#6b21a8;margin-top:5px;">0 đ</div>
                             </div>
                         </div>
@@ -644,7 +644,7 @@
             let giaBan = customPriceInput !== "" ? parseVnNum(customPriceInput) : giaBanDefault;
             let giaNet = (unit === 'Thùng' || unit === 'T') ? prod.netThung : prod.netLe;
             let tienHangGoc = giaBan * qty;
-            let chenhLech = (giaBan - giaNet) * qty;
+            let chenhLech = (parseVnNum(giaBan) - parseVnNum(giaNet)) * qty;
 
             tempItems.push({ customer, prodId: prod.id, productName: prod.name, qty, unit, color, giaBan, giaNet, tienHangGoc, chenhLech });
             document.getElementById('temp-customer-name').innerText = `Khách hàng: ${customer}`;
@@ -909,7 +909,7 @@
             if (field === 'giaBan') item.giaBan = parseVnNum(val);
 
             item.tienHangGoc = item.giaBan * item.qty;
-            item.chenhLech = (item.giaBan - (item.giaNet || 0)) * item.qty;
+            item.chenhLech = (parseVnNum(item.giaBan) - parseVnNum(item.giaNet)) * parseVnNum(item.qty);
 
             if (field === 'unit') {
                 renderEditOrderTable();
@@ -943,7 +943,7 @@
                 editingOrderItems.forEach(it => {
                     it.customer = customer;
                     it.tienHangGoc = it.giaBan * it.qty;
-                    it.chenhLech = (it.giaBan - (it.giaNet || 0)) * it.qty;
+                    it.chenhLech = (parseVnNum(it.giaBan) - parseVnNum(it.giaNet)) * parseVnNum(it.qty);
                     totalRaw += it.tienHangGoc;
                     totalDiff += it.chenhLech;
                 });
@@ -968,7 +968,8 @@
             }
 
             const exportBox = document.createElement('div');
-            exportBox.style.cssText = 'position:fixed;left:-100000px;top:0;display:inline-block;padding:12px;background:#ffffff;color:#111827;font-family:Arial,sans-serif;z-index:-1;';
+            // Safari/iOS: giữ phần tử trong vùng render, không đẩy ra ngoài viewport.
+            exportBox.style.cssText = 'position:fixed;left:0;top:0;display:inline-block;width:max-content;max-width:none;padding:12px;background:#ffffff;color:#111827;font-family:Arial,sans-serif;z-index:2147483647;opacity:0.01;pointer-events:none;';
 
             if (source === 'history') {
                 const historyDate = document.getElementById('history-date-filter').value;
@@ -1019,15 +1020,50 @@
 
             document.body.appendChild(exportBox);
             try {
-                const canvas = await html2canvas(exportBox, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
+                // Chờ layout/font ổn định trước khi chụp trên Safari.
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                if (document.fonts && document.fonts.ready) await document.fonts.ready;
+                const canvas = await html2canvas(exportBox, {
+                    scale: Math.min(2, (window.devicePixelRatio || 1) * 1.5),
+                    backgroundColor: '#ffffff',
+                    useCORS: true,
+                    allowTaint: false,
+                    logging: false,
+                    scrollX: 0,
+                    scrollY: 0
+                });
                 const label = source === 'history'
                     ? (document.getElementById('history-date-filter').value || 'Don_Hang')
                     : (document.getElementById('stats-date').value || document.getElementById('stats-month').value || 'Thong_Ke');
                 const prefix = source === 'history' ? 'Bang_Don_Hang' : 'Thong_Ke_San_Pham';
-                const link = document.createElement('a');
-                link.download = `${prefix}_${label}.png`;
-                link.href = canvas.toDataURL('image/png');
-                link.click();
+                const filename = `${prefix}_${label}.png`;
+
+                // iOS Safari không luôn hỗ trợ tải xuống qua thuộc tính download.
+                // Ưu tiên Share Sheet (Lưu hình ảnh), sau đó mở ảnh trực tiếp để lưu thủ công.
+                const blob = await new Promise((resolve, reject) => {
+                    if (canvas.toBlob) {
+                        canvas.toBlob(result => result ? resolve(result) : reject(new Error('Không tạo được PNG')), 'image/png');
+                    } else {
+                        try {
+                            const dataUrl = canvas.toDataURL('image/png');
+                            fetch(dataUrl).then(response => response.blob()).then(resolve).catch(reject);
+                        } catch (e) { reject(e); }
+                    }
+                });
+                const file = new File([blob], filename, { type: 'image/png' });
+                if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+                    await navigator.share({ files: [file], title: filename });
+                } else {
+                    const imageUrl = URL.createObjectURL(blob);
+                    const opened = window.open(imageUrl, '_blank');
+                    if (!opened) {
+                        const link = document.createElement('a');
+                        link.href = imageUrl;
+                        link.download = filename;
+                        link.click();
+                    }
+                    setTimeout(() => URL.revokeObjectURL(imageUrl), 60000);
+                }
             } catch (error) {
                 console.error('Export image error:', error);
                 alert("Xuất hình ảnh không thành công. Vui lòng thử lại.");

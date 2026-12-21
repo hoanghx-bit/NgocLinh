@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hệ Thống Quản Lý Phân Phối - DMS Pro</title>
+    <title>DMS Pro</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
@@ -365,6 +365,30 @@
             <div style="margin-top: 20px; display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap;">
                 <button class="btn btn-secondary" onclick="closeEditOrderModal()">Hủy Bỏ</button>
                 <button class="btn btn-primary" onclick="saveEditedOrder()"><i data-lucide="check"></i> Cập Nhật Đơn Hàng</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Xem Trước & Lưu Ảnh (Tương thích 100% Android & iOS) -->
+    <div class="modal" id="export-preview-modal">
+        <div class="modal-content" style="max-width: 520px; text-align: center;">
+            <div class="card-header" style="justify-content: space-between;">
+                <span>Xem trước hình ảnh</span>
+                <button class="btn btn-secondary btn-sm" onclick="closeExportPreview()">Đóng</button>
+            </div>
+            <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 12px;">
+                📱 <b>iOS/Android:</b> Nhấn nút <b>Lưu / Chia sẻ</b> bên dưới, hoặc <b>nhấn giữ vào ảnh</b> để lưu vào thư viện.
+            </p>
+            <div style="border: 1px solid var(--border-color); border-radius: 8px; padding: 8px; background: #f8fafc; max-height: 55vh; overflow: auto;">
+                <img id="export-preview-img" src="" alt="Báo cáo xuất ảnh" style="max-width: 100%; height: auto; display: block; margin: 0 auto; border-radius: 4px; -webkit-touch-callout: default;">
+            </div>
+            <div style="margin-top: 16px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+                <button class="btn btn-primary" id="btn-share-image" onclick="shareExportedImage()">
+                    <i data-lucide="share-2"></i> Lưu / Chia sẻ ảnh
+                </button>
+                <button class="btn btn-success" onclick="downloadExportedImage()">
+                    <i data-lucide="download"></i> Tải về máy
+                </button>
             </div>
         </div>
     </div>
@@ -961,21 +985,66 @@
             }
         }
 
+        /* =========================================================
+           CHỨC NĂNG XUẤT ẢNH TƯƠNG THÍCH 100% ANDROID & iOS
+           ========================================================= */
+        let currentExportBlob = null;
+        let currentExportFilename = 'Bao_Cao.png';
+        let currentExportDataUrl = '';
+
+        function closeExportPreview() {
+            document.getElementById('export-preview-modal').classList.remove('active');
+        }
+
+        async function shareExportedImage() {
+            if (!currentExportBlob) return;
+            const file = new File([currentExportBlob], currentExportFilename, { type: 'image/png' });
+            try {
+                if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+                    await navigator.share({
+                        files: [file],
+                        title: currentExportFilename
+                    });
+                } else {
+                    downloadExportedImage();
+                }
+            } catch (err) {
+                if (err.name !== 'AbortError') {
+                    alert("Trình duyệt không hỗ trợ chia sẻ trực tiếp. Bạn hãy nhấn giữ vào ảnh để Lưu về máy nhé!");
+                }
+            }
+        }
+
+        function downloadExportedImage() {
+            if (!currentExportDataUrl) return;
+            const link = document.createElement('a');
+            link.href = currentExportDataUrl;
+            link.download = currentExportFilename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
         async function exportReportImage(source) {
             if (typeof html2canvas === 'undefined') {
                 alert("Không tải được thư viện xuất ảnh. Vui lòng kiểm tra kết nối internet và thử lại.");
                 return;
             }
 
+            const overlay = document.createElement('div');
+            overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:bold;font-size:16px;';
+            overlay.innerText = '⏳ Đang tạo hình ảnh...';
+            document.body.appendChild(overlay);
+
             const exportBox = document.createElement('div');
-            // Safari/iOS: giữ phần tử trong vùng render, không đẩy ra ngoài viewport.
-            exportBox.style.cssText = 'position:fixed;left:0;top:0;display:inline-block;width:max-content;max-width:none;padding:12px;background:#ffffff;color:#111827;font-family:Arial,sans-serif;z-index:2147483647;opacity:0.01;pointer-events:none;';
+            // Giữ opacity: 1 để html2canvas không chụp ra ảnh trắng trên iOS/Android
+            exportBox.style.cssText = 'position:fixed;left:0;top:0;display:inline-block;width:max-content;max-width:none;padding:14px;background:#ffffff;color:#111827;font-family:Arial,sans-serif;z-index:99998;opacity:1;pointer-events:none;';
 
             if (source === 'history') {
                 const historyDate = document.getElementById('history-date-filter').value;
                 const filtered = historyDate ? ordersData.filter(o => o.date === historyDate) : ordersData;
                 if (!filtered.length) {
-                    exportBox.remove();
+                    overlay.remove();
                     return alert("Không có đơn hàng nào để xuất hình ảnh!");
                 }
 
@@ -994,7 +1063,7 @@
                 const statsRows = document.querySelectorAll('#stats-table-body tr');
                 const hasData = statsRows.length > 0 && !statsRows[0].querySelector('td[colspan="3"]');
                 if (!hasData) {
-                    exportBox.remove();
+                    overlay.remove();
                     return alert("Không có dữ liệu thống kê sản phẩm để xuất hình ảnh!");
                 }
 
@@ -1014,61 +1083,52 @@
                 statsClone.querySelectorAll('.stats-edit-btn').forEach(btn => btn.remove());
                 exportBox.appendChild(statsClone);
             } else {
-                exportBox.remove();
+                overlay.remove();
                 return;
             }
 
             document.body.appendChild(exportBox);
+
             try {
-                // Chờ layout/font ổn định trước khi chụp trên Safari.
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 if (document.fonts && document.fonts.ready) await document.fonts.ready;
+
+                const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+                const safeScale = isIOS ? 2 : Math.min(2, window.devicePixelRatio || 1.5);
+
                 const canvas = await html2canvas(exportBox, {
-                    scale: Math.min(2, (window.devicePixelRatio || 1) * 1.5),
+                    scale: safeScale,
                     backgroundColor: '#ffffff',
                     useCORS: true,
                     allowTaint: false,
                     logging: false,
                     scrollX: 0,
-                    scrollY: 0
+                    scrollY: 0,
+                    windowWidth: exportBox.scrollWidth + 40,
+                    windowHeight: exportBox.scrollHeight + 40
                 });
+
                 const label = source === 'history'
                     ? (document.getElementById('history-date-filter').value || 'Don_Hang')
                     : (document.getElementById('stats-date').value || document.getElementById('stats-month').value || 'Thong_Ke');
                 const prefix = source === 'history' ? 'Bang_Don_Hang' : 'Thong_Ke_San_Pham';
-                const filename = `${prefix}_${label}.png`;
+                currentExportFilename = `${prefix}_${label}.png`;
+                currentExportDataUrl = canvas.toDataURL('image/png');
 
-                // iOS Safari không luôn hỗ trợ tải xuống qua thuộc tính download.
-                // Ưu tiên Share Sheet (Lưu hình ảnh), sau đó mở ảnh trực tiếp để lưu thủ công.
-                const blob = await new Promise((resolve, reject) => {
-                    if (canvas.toBlob) {
-                        canvas.toBlob(result => result ? resolve(result) : reject(new Error('Không tạo được PNG')), 'image/png');
-                    } else {
-                        try {
-                            const dataUrl = canvas.toDataURL('image/png');
-                            fetch(dataUrl).then(response => response.blob()).then(resolve).catch(reject);
-                        } catch (e) { reject(e); }
-                    }
+                currentExportBlob = await new Promise((resolve) => {
+                    canvas.toBlob(blob => resolve(blob), 'image/png');
                 });
-                const file = new File([blob], filename, { type: 'image/png' });
-                if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-                    await navigator.share({ files: [file], title: filename });
-                } else {
-                    const imageUrl = URL.createObjectURL(blob);
-                    const opened = window.open(imageUrl, '_blank');
-                    if (!opened) {
-                        const link = document.createElement('a');
-                        link.href = imageUrl;
-                        link.download = filename;
-                        link.click();
-                    }
-                    setTimeout(() => URL.revokeObjectURL(imageUrl), 60000);
-                }
+
+                document.getElementById('export-preview-img').src = currentExportDataUrl;
+                document.getElementById('export-preview-modal').classList.add('active');
+                safeCreateIcons();
+
             } catch (error) {
                 console.error('Export image error:', error);
                 alert("Xuất hình ảnh không thành công. Vui lòng thử lại.");
             } finally {
                 exportBox.remove();
+                overlay.remove();
             }
         }
 
@@ -1187,7 +1247,6 @@
             }
             safeCreateIcons();
         }
-
 
         let isStatsEdit = false;
         function toggleStatsEdit() {
